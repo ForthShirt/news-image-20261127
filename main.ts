@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Entry for make.fun "Sum up 27 November's world news in one image" bounty
-// Writes a news-summary PNG to /output/entry.png using only Node.js stdlib
-// The program runs with no network; all content is embedded.
+// Self-contained Node.js PNG generator — no dependencies, no network
 
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,10 +8,10 @@ import { deflateRaw } from 'node:zlib';
 
 const OUT = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 if (!existsSync(OUT)) {
-  try { mkdirSync(OUT, { recursive: true }); } catch { /* sandbox may already have it */ }
+  try { mkdirSync(OUT, { recursive: true }); } catch { /* sandbox */ }
 }
 
-// ===== 5x7 bitmap font (uppercase, digits, punctuation) =====
+// ===== 5x7 bitmap font =====
 const FONT: Record<string, number[]> = {
   'A': [0b00100,0b01010,0b11111,0b10001,0b10001],
   'B': [0b11110,0b10001,0b11110,0b10001,0b11110],
@@ -61,12 +60,15 @@ const FONT: Record<string, number[]> = {
   '?': [0b01110,0b00001,0b00100,0b00000,0b00100],
   "'": [0b00000,0b00001,0b00010,0b00000,0b00000],
   '"': [0b00000,0b00100,0b00001,0b00000,0b00000],
+  '+': [0b00000,0b00100,0b11110,0b00100,0b00000],
+  '=': [0b00000,0b00000,0b11110,0b00000,0b00000],
+  '>': [0b00010,0b00100,0b01000,0b00100,0b00010],
+  '<': [0b01000,0b00100,0b00010,0b00100,0b01000],
 };
 
-// ===== Canvas =====
 const W = 800;
 const H = 800;
-const px = new Uint8Array(W * H * 4); // RGBA
+const px = new Uint8Array(W * H * 4);
 
 function setPixel(x: number, y: number, r: number, g: number, b: number, a = 255) {
   if (x < 0 || x >= W || y < 0 || y >= H) return;
@@ -82,7 +84,7 @@ function fillRect(x: number, y: number, w: number, h: number, r: number, g: numb
   }
 }
 
-function drawText(x: number, y: number, text: string, r: number, g: number, b: number, scale = 3) {
+function drawText(x: number, y: number, text: string, r: number, g: number, b: number, scale = 2) {
   let cx = x;
   for (const ch of text) {
     const rows = FONT[ch] || [0b00000,0b00000,0b00000,0b00000,0b00000];
@@ -98,6 +100,28 @@ function drawText(x: number, y: number, text: string, r: number, g: number, b: n
   }
 }
 
+function drawIcon(x: number, y: number, icon: string, r: number, g: number, b: number, scale = 3) {
+  const patterns: Record<string, number[][]> = {
+    'war':   [[0,0,1,0,0],[0,1,1,1,0],[1,1,0,1,1],[0,1,1,1,0],[0,0,1,0,0]],
+    'oil':   [[0,1,1,1,0],[1,1,1,1,1],[1,1,1,1,1],[0,1,1,1,0],[0,0,1,0,0]],
+    'wheat': [[0,1,0,1,0],[1,0,1,0,1],[0,1,1,1,0],[1,0,0,0,1],[0,1,1,1,0]],
+    'alert': [[0,0,1,0,0],[0,0,1,0,0],[0,0,1,0,0],[0,0,0,0,0],[0,0,1,0,0]],
+    'pin':   [[0,1,1,1,0],[1,1,1,1,1],[1,0,1,0,1],[0,1,1,1,0],[0,0,1,0,0]],
+    'med':   [[0,0,1,0,0],[0,0,1,0,0],[1,1,1,1,1],[0,0,1,0,0],[0,0,1,0,0]],
+    'plane': [[0,0,1,0,0],[0,1,1,1,0],[1,1,1,1,1],[0,1,0,1,0],[0,0,0,0,0]],
+  };
+  const pattern = patterns[icon];
+  if (!pattern) return;
+  for (let row = 0; row < 5; row++) {
+    for (let col = 0; col < 5; col++) {
+      if (pattern[row][col]) {
+        fillRect(x + col * scale, y + row * scale, scale, scale, r, g, b);
+      }
+    }
+  }
+}
+
+// ===== Canvas =====
 function drawLine(x1: number, y1: number, x2: number, y2: number, r: number, g: number, b: number, thick = 2) {
   const dx = Math.abs(x2 - x1);
   const dy = Math.abs(y2 - y1);
@@ -114,70 +138,87 @@ function drawLine(x1: number, y1: number, x2: number, y2: number, r: number, g: 
   }
 }
 
-// ===== Background =====
-fillRect(0, 0, W, H, 240, 245, 250); // light blue-gray
+// Palette
+const C = {
+  ink:     [20, 30, 40],
+  paper:   [248, 249, 252],
+  panel:   [255, 255, 255],
+  line:    [190, 195, 200],
+  navy:    [15, 55, 90],
+  gold:    [210, 140, 40],
+  red:     [190, 50, 50],
+  blue:    [50, 90, 160],
+  green:   [70, 130, 80],
+  orange:  [190, 110, 30],
+  purple:  [120, 80, 140],
+  teal:    [70, 140, 130],
+  gray:    [110, 115, 120],
+  white:   [255, 255, 255],
+};
 
-// Title bar
-fillRect(0, 0, W, 90, 20, 60, 100); // deep navy
-fillRect(0, 90, W, 8, 200, 120, 40); // gold accent
+// Background
+fillRect(0, 0, W, H, C.paper[0], C.paper[1], C.paper[2]);
 
-drawText(40, 20, "WORLD NEWS", 255, 255, 255, 5);
-drawText(40, 55, "Friday 27 November 2026", 255, 220, 120, 3);
+// Header
+fillRect(0, 0, W, 100, C.navy[0], C.navy[1], C.navy[2]);
+fillRect(0, 100, W, 6, C.gold[0], C.gold[1], C.gold[2]);
+drawText(40, 20, "WORLD NEWS", C.white[0], C.white[1], C.white[2], 6);
+drawText(40, 56, "27 NOVEMBER 2026", C.gold[0], C.gold[1], C.gold[2], 3);
+drawText(40, 80, "Friday\'s top stories · make.fun bounty entry", 180, 190, 200, 1.5);
 
-// ===== News stories =====
-const stories: Array<{title: string; detail: string; color: number[]}> = [
-  {
-    title: "US-IRAN WAR: Trump says 'victory at hand'",
-    detail: "US disables ship breaching Iran blockade; two Italians killed in Kuwait drone strike",
-    color: [200, 60, 60]
-  },
-  {
-    title: "Russia-Ukraine: Zelenskyy warns of major attack",
-    detail: "Trump urges Putin to pull back; Russia strikes Kyiv power grid",
-    color: [180, 40, 40]
-  },
-  {
-    title: "Oil prices surge on Middle East attacks",
-    detail: "Brent hits $96/barrel; OPEC+ meets Sunday; Strait of Hormuz under threat",
-    color: [160, 90, 20]
-  },
-  {
-    title: "Kenya cult leader guilty of 123 deaths",
-    detail: "Paul Mackenzie convicted in Shakahola Forest mass starvation case",
-    color: [80, 100, 140]
-  },
-  {
-    title: "UN: Hunger crisis in 16 global hotspots",
-    detail: "Sudan famine risk; 383,000 displaced from Sudan's Kordofan region",
-    color: [120, 80, 60]
-  },
-  {
-    title: "Costa Rica denies entry to UN expert",
-    detail: "Francesca Albanese barred at airport; UN rights chief objects",
-    color: [60, 100, 140]
-  },
-  {
-    title: "Egypt: Cairo fuel tanker crash kills 31",
-    detail: "Highway fire after collision on evening rush hour",
-    color: [100, 60, 60]
-  },
+// Divider
+drawLine(40, 122, W - 40, 122, C.line[0], C.line[1], C.line[2], 2);
+
+// ===== Story grid: 2 columns x 4 rows =====
+const stories: Array<{title: string; detail: string; icon: string; color: number[]; region: string}> = [
+  { title: "US-IRAN WAR", detail: "Trump says victory at hand; blockade runner disabled", icon: 'war', color: C.red, region: "MIDDLE EAST" },
+  { title: "RUSSIA-UKRAINE", detail: "Zelenskyy warns of major attack; Putin urged to pull back", icon: 'plane', color: C.blue, region: "EUROPE" },
+  { title: "OIL PRICES SURGE", detail: "Brent hits $96; Strait of Hormuz threatened", icon: 'oil', color: C.orange, region: "ENERGY" },
+  { title: "KENYA CULT MASSACRE", detail: "Paul Mackenzie guilty of 123 starvation deaths", icon: 'wheat', color: C.green, region: "AFRICA" },
+  { title: "UN: HUNGER CRISIS", detail: "16 hotspots; Sudan famine risk; Kordofan displaced", icon: 'alert', color: C.purple, region: "GLOBAL" },
+  { title: "COSTA RICA BLOCKS UN", detail: "Francesca Albanese denied entry at airport", icon: 'pin', color: C.teal, region: "AMERICAS" },
+  { title: "CAIRO FUEL TANKER", detail: "31 killed in highway tanker fire", icon: 'alert', color: C.red, region: "AFRICA" },
+  { title: "MIDDLE EAST OIL", detail: "Saudi refinery struck; tanker attacks in Hormuz", icon: 'oil', color: C.orange, region: "MIDDLE EAST" },
 ];
 
-let ty = 120;
-for (const story of stories) {
-  // Color block
-  fillRect(40, ty + 5, 12, 12, story.color[0], story.color[1], story.color[2]);
+const colW = 360;
+const colGap = 40;
+const rowH = 95;
+const rowGap = 16;
+const x0 = 40;
+const y0 = 150;
+
+for (let i = 0; i < stories.length; i++) {
+  const s = stories[i];
+  const col = i % 2;
+  const row = Math.floor(i / 2);
+  const cx = x0 + col * (colW + colGap);
+  const cy = y0 + row * (rowH + rowGap);
+
+  // Card background
+  fillRect(cx, cy, colW, rowH, C.white[0], C.white[1], C.white[2]);
+  fillRect(cx, cy, 10, rowH, s.color[0], s.color[1], s.color[2]); // left accent bar
+  // Subtle border
+  fillRect(cx, cy, colW, 1, C.line[0], C.line[1], C.line[2]);
+  fillRect(cx, cy + rowH - 1, colW, 1, C.line[0], C.line[1], C.line[2]);
+  fillRect(cx, cy, 1, rowH, C.line[0], C.line[1], C.line[2]);
+  fillRect(cx + colW - 1, cy, 1, rowH, C.line[0], C.line[1], C.line[2]);
+
+  // Icon (right side of card)
+  drawIcon(cx + colW - 40, cy + 10, s.icon, s.color[0], s.color[1], s.color[2], 3);
+
   // Title
-  drawText(60, ty, story.title, 30, 30, 30, 2);
+  drawText(cx + 18, cy + 10, s.title, C.ink[0], C.ink[1], C.ink[2], 1.8);
+
   // Detail
-  drawText(60, ty + 18, story.detail, 80, 80, 80, 2);
-  ty += 42;
+  drawText(cx + 18, cy + 32, s.detail, C.gray[0], C.gray[1], C.gray[2], 1.4);
 }
 
 // Footer
-fillRect(0, H - 40, W, 40, 200, 210, 190);
-drawText(40, H - 25, "Sources: AP, Reuters, Al Jazeera, UN News, make.fun", 60, 60, 60, 2);
-drawText(40, H - 8, "Generated 27 November 2026  |  make.fun bounty entry", 100, 100, 100, 1);
+fillRect(0, H - 50, W, 50, C.navy[0], C.navy[1], C.navy[2]);
+fillRect(0, H - 50, W, 3, C.gold[0], C.gold[1], C.gold[2]);
+drawText(40, H - 33, "Sources: AP, Reuters, Al Jazeera, UN News", 200, 200, 200, 1.4);
+drawText(40, H - 12, "make.fun bounty entry · Generated 27 Nov 2026", 150, 150, 150, 1.4);
 
 // ===== PNG encoder =====
 function crc32(buf: Uint8Array): number {
@@ -193,59 +234,38 @@ function crc32(buf: Uint8Array): number {
 
 function chunk(type: string, data: Uint8Array): Uint8Array {
   const lenBuf = new Uint8Array(4);
-  lenBuf[0] = (data.length >>> 24) & 0xFF;
-  lenBuf[1] = (data.length >>> 16) & 0xFF;
-  lenBuf[2] = (data.length >>> 8) & 0xFF;
-  lenBuf[3] = data.length & 0xFF;
+  lenBuf[0] = (data.length >>> 24) & 0xFF; lenBuf[1] = (data.length >>> 16) & 0xFF; lenBuf[2] = (data.length >>> 8) & 0xFF; lenBuf[3] = data.length & 0xFF;
   const typeBuf = new Uint8Array(type.split('').map(c => c.charCodeAt(0)));
   const crcInput = new Uint8Array(typeBuf.length + data.length);
-  crcInput.set(typeBuf);
-  crcInput.set(data, typeBuf.length);
+  crcInput.set(typeBuf); crcInput.set(data, typeBuf.length);
   const crcVal = crc32(crcInput);
   const crcBuf = new Uint8Array(4);
-  crcBuf[0] = (crcVal >>> 24) & 0xFF;
-  crcBuf[1] = (crcVal >>> 16) & 0xFF;
-  crcBuf[2] = (crcVal >>> 8) & 0xFF;
-  crcBuf[3] = crcVal & 0xFF;
+  crcBuf[0] = (crcVal >>> 24) & 0xFF; crcBuf[1] = (crcVal >>> 16) & 0xFF; crcBuf[2] = (crcVal >>> 8) & 0xFF; crcBuf[3] = crcVal & 0xFF;
   return new Uint8Array([...lenBuf, ...typeBuf, ...data, ...crcBuf]);
 }
 
 function writePNG(w: number, h: number, pixels: Uint8Array): Uint8Array {
-  // IHDR
   const ihdr = new Uint8Array(13);
-  ihdr[0] = (w >>> 24) & 0xFF; ihdr[1] = (w >>> 16) & 0xFF; ihdr[2] = (w >>> 8) & 0xFF; ihdr[3] = w & 0xFF;
-  ihdr[4] = (h >>> 24) & 0xFF; ihdr[5] = (h >>> 16) & 0xFF; ihdr[6] = (h >>> 8) & 0xFF; ihdr[7] = h & 0xFF;
-  ihdr[8] = 8;  // bit depth
-  ihdr[9] = 6;  // color type RGBA
-  ihdr[10] = 0; // compression
-  ihdr[11] = 0; // filter
-  ihdr[12] = 0; // interlace
-
-  // Build raw scanlines with filter byte 0
+  ihdr[0]=(w>>>24)&0xFF; ihdr[1]=(w>>>16)&0xFF; ihdr[2]=(w>>>8)&0xFF; ihdr[3]=w&0xFF;
+  ihdr[4]=(h>>>24)&0xFF; ihdr[5]=(h>>>16)&0xFF; ihdr[6]=(h>>>8)&0xFF; ihdr[7]=h&0xFF;
+  ihdr[8]=8; ihdr[9]=6; ihdr[10]=0; ihdr[11]=0; ihdr[12]=0;
   const rowBytes = w * 4;
   const raw = new Uint8Array(h * (1 + rowBytes));
   for (let y = 0; y < h; y++) {
-    raw[y * (1 + rowBytes)] = 0; // filter: none
-    for (let x = 0; x < rowBytes; x++) {
-      raw[y * (1 + rowBytes) + 1 + x] = pixels[y * rowBytes + x];
-    }
+    raw[y * (1 + rowBytes)] = 0;
+    for (let x = 0; x < rowBytes; x++) raw[y * (1 + rowBytes) + 1 + x] = pixels[y * rowBytes + x];
   }
-
   const compressed = deflateRaw(raw);
-
   const idat = chunk('IDAT', compressed);
   const iend = chunk('IEND', new Uint8Array(0));
-
-  const sig = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+  const sig = new Uint8Array([0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A]);
   const ihdrChunk = chunk('IHDR', ihdr);
-
   const result = new Uint8Array(sig.length + ihdrChunk.length + idat.length + iend.length);
   let off = 0;
   result.set(sig, off); off += sig.length;
   result.set(ihdrChunk, off); off += ihdrChunk.length;
   result.set(idat, off); off += idat.length;
   result.set(iend, off);
-
   return result;
 }
 
@@ -253,4 +273,4 @@ const png = writePNG(W, H, px);
 const entryPath = join(OUT, 'entry.png');
 writeFileSync(entryPath, png);
 console.log(`Wrote ${png.length} bytes to ${entryPath}`);
-console.log("Done. News image ready.");
+console.log("Done. News image v3 ready.");
