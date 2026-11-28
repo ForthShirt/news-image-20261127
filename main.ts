@@ -4,7 +4,7 @@
 
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { deflateRaw } from 'node:zlib';
+import { deflateRawSync } from 'node:zlib';
 
 const OUT = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 if (!existsSync(OUT)) {
@@ -255,7 +255,7 @@ function writePNG(w: number, h: number, pixels: Uint8Array): Uint8Array {
     raw[y * (1 + rowBytes)] = 0;
     for (let x = 0; x < rowBytes; x++) raw[y * (1 + rowBytes) + 1 + x] = pixels[y * rowBytes + x];
   }
-  const compressed = deflateRaw(raw);
+  const compressed = deflateRawSync(raw);
   const idat = chunk('IDAT', compressed);
   const iend = chunk('IEND', new Uint8Array(0));
   const sig = new Uint8Array([0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A]);
